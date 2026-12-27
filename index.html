@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Robot hand camera</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap');
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:#f2b705;color:#17130a;font:500 16px/1.45 'Chakra Petch',system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+main{flex:1;min-height:0;position:relative;overflow:hidden}
+#stage{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+#stage.mirror{transform:translate(-50%,-50%) scaleX(-1)}
+#stage>*{position:absolute;inset:0;width:100%;height:100%;display:block}
+#v{opacity:0}#stage.solo #f{opacity:0}
+#hello{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:20px 20px 24px;gap:10px;pointer-events:none}
+#hello>*{pointer-events:auto}
+h1{font-size:clamp(34px,10vw,52px);line-height:1.02;margin:0;font-weight:700}
+p{margin:0;max-width:38ch}
+#msg{position:absolute;left:12px;right:12px;top:12px;text-align:center;pointer-events:none}
+#msg span{display:inline-block;background:#17130a;color:#fff;padding:6px 14px;border-radius:8px;font-size:15px}
+nav{background:#17130a;padding:12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button{font:inherit;min-height:44px;padding:0 14px;border:0;border-radius:8px;background:#3a3326;color:#fff;cursor:pointer}
+button[aria-pressed=true]{background:#f2b705;color:#17130a}
+#start{align-self:flex-start;background:#17130a;font-size:19px;font-weight:700;min-height:56px;padding:0 26px}
+button:disabled{opacity:.6}button:focus-visible{outline:3px solid #e2401b;outline-offset:2px}
+</style></head><body>
+<main><div id="stage"><video id="v" playsinline muted></video><canvas id="f"></canvas><canvas id="c"></canvas></div>
+<div id="hello"><h1>Robot hand camera</h1><p id="info">Hold up your hand and it turns into a robot. Bring thumb and index finger close together for a spark. The picture stays on your device: nothing is recorded or sent.</p><button id="start">Start camera</button></div>
+<div id="msg" role="status" hidden><span></span></div></main>
+<nav><button data-s="steel">Steel</button><button data-s="gold">Gold</button><button data-s="neon">Neon</button><button id="solo" aria-pressed="false">Only robot</button><button id="flip" hidden>Switch camera</button><button id="stop" hidden>Stop</button></nav>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+const $=i=>document.getElementById(i), v=$('v'), stage=$('stage'), V3=THREE.Vector3;
+const say=t=>{$('msg').hidden=!t; $('msg').firstChild.textContent=t||''};
+
+// ---------- scene: one unit is one video pixel, so the robot lies exactly on the hand
+const R=new THREE.WebGLRenderer({canvas:$('c'),alpha:true,antialias:true});
+R.toneMapping=THREE.ACESFilmicToneMapping; R.toneMappingExposure=1.1;
+const S=new THREE.Scene(), cam=new THREE.OrthographicCamera(0,640,0,-480,-3000,3000);
+S.environment=new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(),.03).texture;
+const sun=new THREE.DirectionalLight('#fff',2.4); sun.position.set(-.5,.9,1); S.add(sun);
+const mk=(m,r)=>new THREE.MeshStandardMaterial({metalness:m,roughness:r,side:THREE.DoubleSide});
+const M={shell:mk(.85,.3),joint:mk(.9,.42),glow:new THREE.MeshBasicMaterial({toneMapped:false}),spark:new THREE.MeshBasicMaterial({toneMapped:false})};
+const STYLES={steel:['#c3ccd4','#33383d','#19b8ff'],gold:['#e9ab33','#2b2118','#2fe6d2'],neon:['#23262e','#0b0c10','#ff2e93']};
+function style(n){const s=STYLES[n]; M.shell.color.set(s[0]);M.joint.color.set(s[1]);M.glow.color.set(s[2]);M.spark.color.set(s[2]).lerp(new THREE.Color('#fff'),.45);
+ document.querySelectorAll('[data-s]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===n)); try{localStorage.robotStyle=n}catch{}}
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>style(b.dataset.s));
+let saved; try{saved=localStorage.robotStyle}catch{} style(STYLES[saved]?saved:'steel');
+
+// ---------- robot parts (length 1 along y, radius 1), stretched between landmarks every frame
+const lathe=p=>new THREE.LatheGeometry(p.map(([r,y])=>new THREE.Vector2(r,y)),28);
+const bone=lathe([[0,-.5],[.7,-.5],[.86,-.44],[.98,-.34],[1,-.1],[1,.02],[.86,.045],[.86,.1],[.98,.125],[.95,.34],[.8,.46],[.62,.5],[0,.5]]);
+const cuffG=lathe([[.8,-.5],[.95,-.5],[1,-.42],[1,-.1],[.9,-.06],[.9,.06],[.98,.1],[.94,.4],[.8,.5],[0,.5]]);
+const hinge=new THREE.CylinderGeometry(1,1,1,28), cap=new THREE.CylinderGeometry(.55,.55,1.06,24), ball=new THREE.SphereGeometry(1,24,16);
+const FINGERS=[[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]], EDGE=[1,2,5,9,13,17];
+const Y=new V3(0,1,0), tmp=new V3(), Zx=new V3(), Xx=new V3(), mat=new THREE.Matrix4();
+class Robot{
+ constructor(){this.g=new THREE.Group(); this.p=Array.from({length:21},()=>new V3()); this.seen=false; this.lost=0;
+  const add=(geo,m)=>{const o=new THREE.Mesh(geo,m);this.g.add(o);return o};
+  this.bones=FINGERS.map(f=>[0,1,2].map(()=>add(bone,M.shell)));
+  this.hinges=FINGERS.map(f=>[0,1,2].map(()=>[add(hinge,M.joint),add(cap,M.glow)]));
+  this.tips=FINGERS.map(()=>add(ball,M.glow)); this.cuff=add(cuffG,M.shell); this.ring=add(hinge,M.joint); this.wrist=add(ball,M.joint);
+  this.core=[add(hinge,M.joint),add(cap,M.glow)]; this.rods=[1,2,3,4].map(()=>add(hinge,M.joint));
+  this.arcs=Array.from({length:21},()=>add(hinge,M.spark));
+  // palm: four rings of n points (back bevel, back rim, front rim, front bevel) plus two centres
+  const n=this.n=8, idx=[], q=(a,b,c,d)=>idx.push(a,b,c,a,c,d);
+  for(let r=0;r<3;r++)for(let i=0;i<n;i++){const j=(i+1)%n;q(r*n+i,r*n+j,(r+1)*n+j,(r+1)*n+i)}
+  for(let i=0;i<n;i++){const j=(i+1)%n;idx.push(4*n,j,i,4*n+1,3*n+i,3*n+j)}
+  this.idx=idx; const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(idx.length*3),3)); this.palm=add(g,M.shell); this.palm.frustumCulled=false; S.add(this.g)}
+ between(o,a,b,r,over=0){tmp.subVectors(b,a);const l=tmp.length()||1;o.position.addVectors(a,b).multiplyScalar(.5);o.quaternion.setFromUnitVectors(Y,tmp.divideScalar(l));o.scale.set(r,l+over*2,r)}
+ disc(o,p,axis,r,w){o.position.copy(p);o.quaternion.setFromUnitVectors(Y,axis);o.scale.set(r,w,r)}
+ update(lm,w,h){const P=this.p;
+  lm.forEach((q,i)=>{tmp.set(q.x*w,-q.y*h,-q.z*w); if(!this.seen)P[i].copy(tmp); else P[i].lerp(tmp,Math.min(1,.5+P[i].distanceTo(tmp)/(w*.012)))}); // steady when still, quick when moving
+  this.seen=true; this.lost=performance.now(); this.g.visible=true;
+  const L=Math.max(P[0].distanceTo(P[9]),P[5].distanceTo(P[17])*1.25), side=new V3().subVectors(P[5],P[17]).normalize(), up=new V3().subVectors(P[9],P[0]).normalize(), nrm=new V3().crossVectors(side,up).normalize();
+  const across=new V3().crossVectors(up,nrm).normalize(); if(across.dot(side)<0)across.negate();
+  FINGERS.forEach((f,i)=>{const r=L*(i===0?.125:i===4?.092:.108);
+   const a=P[f[0]],b=P[f[1]],c=P[f[2]],d=P[f[3]];
+   // hinge axis: across the palm for fingers, through the palm for the thumb, always square to the finger
+   const dir=new V3().subVectors(c,a).normalize(), ax=(i?across:nrm).clone(); ax.addScaledVector(dir,-ax.dot(dir)); if(ax.lengthSq()<.05)ax.crossVectors(dir,i?nrm:across); ax.normalize();
+   [0,1,2].forEach(k=>{this.between(this.bones[i][k],P[f[k]],P[f[k+1]],r*(1-.09*k),k===2?0:-r*.25); const [H,C]=this.hinges[i][k],rr=r*(.98-.08*k); this.disc(H,P[f[k]],ax,rr,rr*2.06); this.disc(C,P[f[k]],ax,rr,rr*2.08)});
+   const t=this.tips[i]; t.position.copy(d); t.scale.setScalar(r*.68)});
+  const T=L*.13, half=L*.27, out=EDGE.map(i=>P[i].clone()); out[1].lerp(P[5],.45);
+  out.push(P[0].clone().addScaledVector(across,-half),P[0].clone().addScaledVector(across,half));
+  const m=out.reduce((s,q)=>s.add(q),new V3()).divideScalar(out.length), pts=[], flatten=q=>q.addScaledVector(nrm,-tmp.subVectors(q,m).dot(nrm)); out.forEach(flatten);
+  for(const [k,z] of [[.93,-1],[1.09,-.45],[1.09,.45],[.93,1]])for(const q of out)pts.push(q.clone().sub(m).multiplyScalar(k).add(m).addScaledVector(nrm,z*T));
+  pts.push(m.clone().addScaledVector(nrm,-T*1.05),m.clone().addScaledVector(nrm,T*1.05));
+  const A=this.palm.geometry.attributes.position; this.idx.forEach((q,i)=>A.setXYZ(i,pts[q].x,pts[q].y,pts[q].z)); A.needsUpdate=true; this.palm.geometry.computeVertexNormals();
+  const mid=flatten(P[0].clone().lerp(P[9],.5)); this.disc(this.core[0],mid,nrm,L*.17,T*2.4); this.disc(this.core[1],mid,nrm,L*.17,T*2.5);
+  const face=nrm.z>0?1:-1; // tendons lie on the side that faces the camera
+  this.rods.forEach((o,i)=>{const e=P[EDGE[i+2]]; this.between(o,flatten(P[0].clone().lerp(e,.74)).addScaledVector(nrm,face*T),flatten(e.clone()).addScaledVector(nrm,face*T*.9),L*.035)});
+  // spark between thumb and index finger when they come close
+  const gap=P[4].distanceTo(P[8]), on=gap<L*.62&&gap>L*.12; this.arcs.forEach((o,k)=>{o.visible=on;if(!on)return;const s=Math.floor(k/7),t=k%7; if(!t)this.last=P[4]; const q=P[4].clone().lerp(P[8],(t+1)/7); if(t<6){const a=gap*.13*(1+s*.6);q.x+=(Math.random()-.5)*2*a;q.y+=(Math.random()-.5)*2*a;q.z+=L*.05} this.between(o,this.last,q,L*(s?.008:.016)); this.last=q});
+  const end=P[0].clone().addScaledVector(up,-L*.85), top=P[0].clone().addScaledVector(up,-L*.12);
+  const flat=o=>{Zx.copy(nrm);Xx.crossVectors(up,Zx).normalize();Zx.crossVectors(Xx,up);o.quaternion.setFromRotationMatrix(mat.makeBasis(Xx,up,Zx));o.scale.z*=.72};
+  this.between(this.cuff,end,top,L*.37); flat(this.cuff); this.between(this.ring,P[0].clone().addScaledVector(up,-L*.13),P[0],L*.3); flat(this.ring); this.wrist.position.copy(P[0]); this.wrist.scale.set(L*.26,L*.2,L*.2)}
+ miss(){if(this.seen&&performance.now()-this.lost>120){this.seen=false;this.g.visible=false}}
+}
+const robots=[new Robot(),new Robot()]; robots.forEach(r=>r.g.visible=false);
+
+// ---------- camera and hand tracking
+const LIB='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
+let hands,stream,facing='user',run=0;
+const F=$('f'), fx=F.getContext('2d');
+function fit(){const w=v.videoWidth,h=v.videoHeight,m=stage.parentNode; if(!w)return; const k=Math.max(m.clientWidth/w,m.clientHeight/h);
+ stage.style.width=w*k+'px';stage.style.height=h*k+'px'; R.setPixelRatio(Math.min(devicePixelRatio||1,1.5)); R.setSize(w*k,h*k,false); if(F.width!==w||F.height!==h){F.width=w;F.height=h} cam.right=w;cam.bottom=-h;cam.updateProjectionMatrix()}
+const ro=new ResizeObserver(fit); ro.observe(stage.parentNode);
+function result(r){if(!stream)return; const W=F.width,H=F.height; fx.drawImage(r.image,0,0,W,H); // the frame that was tracked, not a newer one
+ const L=[...(r.multiHandLandmarks||[])];
+ const free=new Set(robots); // keep each robot on the hand it was already following
+ L.map(l=>{const near=robots.map(b=>b.seen?Math.hypot(b.p[0].x-l[0].x*W,b.p[0].y+l[0].y*H):1e6);return{l,near,best:Math.min(...near)}}).sort((a,b)=>a.best-b.best).forEach(({l,near})=>{const b=[...free].sort((a,b)=>near[robots.indexOf(a)]-near[robots.indexOf(b)])[0]; if(b){free.delete(b);b.update(l,W,H)}});
+ free.forEach(b=>b.miss()); say(robots.some(b=>b.seen)?'':'Show your hand to the camera'); R.render(S,cam)}
+const script=u=>new Promise((ok,no)=>{const s=document.createElement('script');s.crossOrigin='anonymous';s.src=u;s.onload=ok;s.onerror=()=>no(new Error('missing '+u));document.head.append(s)});
+async function tracker(){if(hands)return; await script(LIB+'hands.js'); const h=new window.Hands({locateFile:f=>LIB+f});
+ h.setOptions({maxNumHands:2,modelComplexity:0,minDetectionConfidence:.5,minTrackingConfidence:.5}); h.onResults(result); await h.initialize(); hands=h}
+async function open(){stream?.getTracks().forEach(t=>t.stop());
+ stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:640},height:{ideal:480},frameRate:{ideal:60}}});
+ v.srcObject=stream; await v.play(); stage.classList.toggle('mirror',facing==='user'); fit(); robots.forEach(r=>{r.seen=false;r.g.visible=false})}
+let shown=-1; // wait for a camera picture that has not been tracked yet
+const fresh=()=>new Promise(ok=>{const t=()=>v.currentTime!==shown||!stream?(shown=v.currentTime,ok()):requestAnimationFrame(t); requestAnimationFrame(t)});
+async function loop(id){while(id===run){ if(v.readyState>1&&!document.hidden){try{await hands.send({image:v})}catch(e){if(id===run){stop();$('info').textContent='Hand tracking stopped working: '+(e.message||e)}return}} await fresh()}}
+function stop(){run++;stream?.getTracks().forEach(t=>t.stop());stream=null;v.srcObject=null;robots.forEach(r=>{r.seen=false;r.g.visible=false});R.render(S,cam);fx.clearRect(0,0,F.width,F.height);say('');$('hello').hidden=false;$('stop').hidden=$('flip').hidden=true;$('start').disabled=false}
+function why(e){return e?.name==='NotAllowedError'||!navigator.mediaDevices?'The camera is blocked. Allow it for this page in your browser settings, then tap Start again.':e?.name==='NotFoundError'?'No camera was found on this device.':'That did not work: '+(e?.message||e)}
+$('start').onclick=async()=>{$('start').disabled=true;
+ try{if(!navigator.mediaDevices)throw{name:'NotAllowedError'}; await open(); $('hello').hidden=true; $('stop').hidden=$('flip').hidden=false; const id=++run; say('Loading hand tracking, about 12 MB the first time…'); await tracker(); if(id===run)loop(id)}
+ catch(e){stop();$('info').textContent=why(e)}};
+$('stop').onclick=stop;
+$('flip').onclick=async()=>{facing=facing==='user'?'environment':'user';try{await open()}catch(e){stop();$('info').textContent=why(e)}};
+$('solo').onclick=e=>{const on=stage.classList.toggle('solo');e.target.setAttribute('aria-pressed',on)};
+</script></body></html>
