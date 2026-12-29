@@ -149,7 +149,7 @@ function lightning(){const [a,b]=robots, L=(a.L+b.L)/2, D=a.mid.distanceTo(b.mid
 const ROUND=45, eyeM=new THREE.MeshBasicMaterial({color:RED,toneMapped:false}), torus=new THREE.TorusGeometry(1.3,.13,12,36); let game=null;
 const drones=Array.from({length:6},()=>{const g=new THREE.Group(),ring=new THREE.Mesh(torus,M.shell),eye=new THREE.Mesh(ball,eyeM),l=lamp(RED,.75); eye.scale.setScalar(.45);eye.position.z=.75;l.scale.setScalar(4);l.position.z=1;g.add(new THREE.Mesh(ball,M.joint),ring,eye,l);g.visible=false;S.add(g);return{g,ring,r:1,vx:0,vy:0,wait:0}});
 function area(d){return{x0:view.x0+d.r,x1:view.x1-d.r,y0:view.y0+d.r+90/view.k,y1:view.y1-d.r-60/view.k}} // keeps drones off the score and the photo button
-function spawn(d,pace){const unit=Math.min(view.x1-view.x0,view.y1-view.y0),left=Math.random()<.5,v=unit*(.28+.35*pace); d.r=unit*.075; const A=area(d); d.g.position.set(left?view.x0-d.r:view.x1+d.r,rnd(A.y1,A.y0),FRONT-60); d.vx=(left?1:-1)*v*rnd(1.1,.7);d.vy=v*rnd(.6,-.6);d.g.scale.setScalar(d.r);d.g.visible=true}
+function spawn(d,pace){const unit=Math.min(view.x1-view.x0,view.y1-view.y0),left=Math.random()<.5,v=unit*(.28+.35*pace); d.r=unit*.065; const A=area(d); d.g.position.set(left?view.x0-d.r:view.x1+d.r,rnd(A.y1,A.y0),FRONT-60); d.vx=(left?1:-1)*v*rnd(1.1,.7);d.vy=v*rnd(.6,-.6);d.g.scale.setScalar(d.r);d.g.visible=true}
 function pop(d,points){const p=d.g.position; d.g.visible=false;d.wait=rnd(1,.4);game.score+=points; burst(p.x,p.y,RED,14,d.r*2,d.r*9);burst(p.x,p.y,M.spark.color,8,d.r*1.4,d.r*12);
  const m=stage.parentNode,e=document.createElement('span'),side=stage.classList.contains('mirror')?-1:1; e.className='plus';e.textContent='+'+points; e.style.left=m.clientWidth/2+side*(p.x-cam.right/2)*view.k+'px';e.style.top=m.clientHeight/2-(p.y-cam.bottom/2)*view.k+'px'; m.append(e);setTimeout(()=>e.remove(),800)}
 const setText=(i,t)=>{if($(i).textContent!==t)$(i).textContent=t};
@@ -182,7 +182,7 @@ function result(r){if(!stream)return; const W=F.width,H=F.height; fx.drawImage(r
  free.forEach(b=>b.miss()); if(performance.now()>hold)say(robots.some(b=>b.seen)?'':'Show your hand to the camera'); step(); R.render(S,cam)}
 const script=u=>new Promise((ok,no)=>{const s=document.createElement('script');s.crossOrigin='anonymous';s.src=u;s.onload=ok;s.onerror=()=>no(new Error('missing '+u));document.head.append(s)});
 async function tracker(){if(hands)return; await script(LIB+'hands.js'); const h=new window.Hands({locateFile:f=>LIB+f});
- h.setOptions({maxNumHands:2,modelComplexity:0,minDetectionConfidence:.5,minTrackingConfidence:.5}); h.onResults(result); await h.initialize(); hands=h}
+ h.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.5,minTrackingConfidence:.5}); h.onResults(result); await h.initialize(); hands=h}
 let lock; const awake=async()=>{try{lock=await navigator.wakeLock?.request('screen'); if(!stream)lock?.release()}catch{}}; // keep the phone screen on
 document.addEventListener('visibilitychange',()=>{if(stream&&!document.hidden)awake()});
 async function open(){const id=run; stream?.getTracks().forEach(t=>t.stop());
